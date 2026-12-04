@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 """
@@ -43,17 +44,24 @@ class PredictRequest(BaseModel):
 
 
 # Cache de modèle en mémoire
-_model_cache: dict[str, Any] = {"name": None, "model": None}
+_model_cache: dict[str, Any] = {
+    "name": None,
+    "model": None
+}
 
 
 def get_current_model_name() -> str:
     """Lit le nom du modèle courant dans le fichier de registry."""
+
     if not CURRENT_MODEL_PATH.exists():
         raise FileNotFoundError(
             "Aucun modèle courant. Lancer train.py (avec gate) d'abord."
         )
 
-    name = CURRENT_MODEL_PATH.read_text(encoding="utf-8").strip()
+    name = CURRENT_MODEL_PATH.read_text(
+        encoding="utf-8"
+    ).strip()
+
     if not name:
         raise FileNotFoundError(
             "Fichier current_model.txt vide. Aucun modèle activé."
@@ -64,16 +72,21 @@ def get_current_model_name() -> str:
 
 def load_model_if_needed() -> tuple[str, Any]:
     """Charge le modèle courant en mémoire si nécessaire."""
+
     name = get_current_model_name()
 
     if _model_cache["name"] == name and _model_cache["model"] is not None:
         return name, _model_cache["model"]
 
     path = MODELS_DIR / name
+
     if not path.exists():
-        raise FileNotFoundError(f"Modèle introuvable sur disque : {path}")
+        raise FileNotFoundError(
+            f"Modèle introuvable sur disque : {path}"
+        )
 
     model = joblib.load(path)
+
     _model_cache["name"] = name
     _model_cache["model"] = model
 
@@ -82,33 +95,70 @@ def load_model_if_needed() -> tuple[str, Any]:
 
 def log_prediction(payload: dict[str, Any]) -> None:
     """Ajoute une ligne de log JSON dans le fichier de prédictions."""
-    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+    LOG_PATH.parent.mkdir(
+        parents=True,
+        exist_ok=True
+    )
 
     with LOG_PATH.open("a", encoding="utf-8") as log_file:
-        log_file.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        log_file.write(
+            json.dumps(payload, ensure_ascii=False) + "\n"
+        )
 
 
 @app.get("/health")
 def health() -> dict[str, Any]:
     """Vérifie qu'un modèle courant est bien configuré."""
+
     try:
         model_name = get_current_model_name()
-        return {"status": "ok", "current_model": model_name}
-    except Exception as exc:  # pragma: no cover
-        return {"status": "error", "detail": str(exc)}
+
+        return {
+            "status": "ok",
+            "current_model": model_name
+        }
+
+    except Exception as exc:
+        return {
+            "status": "error",
+            "detail": str(exc)
+        }
 
 
 @app.post("/predict")
 def predict(req: PredictRequest) -> dict[str, Any]:
-    """Retourne la prédiction, la probabilité, la latence, le modèle utilisé
-    et l'identifiant de requête fourni ou généré automatiquement.
+    """Retourne la prédiction, la probabilité, la latence,
+    le modèle utilisé et l'identifiant de requête.
     """
+
+    # HOTFIX 1.2.1 : validation des requêtes invalides
+
+    if not req.plan_type.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Le champ plan_type ne peut pas être vide."
+        )
+
+    if not req.region.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Le champ region ne peut pas être vide."
+        )
+
+    # Chargement du modèle
+
     try:
         model_name, model = load_model_if_needed()
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
-    # Normalisation minimale côté API
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=str(exc)
+        ) from exc
+
+    # Normalisation des données
+
     features = {
         "tenure_months": req.tenure_months,
         "num_complaints": req.num_complaints,
@@ -120,18 +170,25 @@ def predict(req: PredictRequest) -> dict[str, Any]:
     X_df = pd.DataFrame([features])
 
     start = time.perf_counter()
+
     try:
         proba = float(model.predict_proba(X_df)[0][1])
         pred = int(proba >= 0.5)
+
     except Exception as exc:
         raise HTTPException(
             status_code=400,
             detail=f"Erreur de prédiction : {exc}",
         ) from exc
+
     latency_ms = (time.perf_counter() - start) * 1000.0
 
     # Générer un identifiant si le client n'en fournit pas.
-    request_id = (req.request_id or "").strip() or str(uuid.uuid4())
+
+    request_id = (
+        (req.request_id or "").strip()
+        or str(uuid.uuid4())
+    )
 
     out: dict[str, Any] = {
         "request_id": request_id,
@@ -144,4 +201,5 @@ def predict(req: PredictRequest) -> dict[str, Any]:
     }
 
     log_prediction(out)
+
     return out
