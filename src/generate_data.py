@@ -5,7 +5,7 @@ from typing import Final
 import numpy as np
 import pandas as pd
 
-
+# NOTE: This script generates synthetic data for the MLOps pipeline.
 """
 Module de génération d'un dataset synthétique de churn client.
 
